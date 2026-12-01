@@ -55,6 +55,13 @@ ln -s ~/openhands/start.sh ~/.config/olympus/autostart.d/openhands
 This is what brings a self-installed service back after a pod restart or a node
 reboot. Remove the file, or its execute bit, to stop it from returning.
 
+To give such a service its own button and address, set the workspace's **Web
+preview card name** (for example `OpenHands`) and point **Primary web preview**
+at its port. The card then opens
+`https://<name>--<workspace>--<owner>.jacob-neel.dev`, still owner-only behind
+the Coder login. The `openhands` workspace uses this for Agent Canvas on port
+3000; `https://openhands.jacob-neel.dev` redirects there.
+
 ## Placement and resources
 
 Automatic placement never uses `optiplex-hermes`, the only control-plane

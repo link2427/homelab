@@ -568,6 +568,23 @@ data "coder_parameter" "fork_repo_url" {
   }
 }
 
+data "coder_parameter" "preview_name" {
+  name         = "preview_name"
+  display_name = "Web preview card name"
+  description  = "Label of the card that opens the primary web preview port. Name it after the service that lives there, for example OpenHands; the card's address then starts with that name."
+  type         = "string"
+  form_type    = "input"
+  default      = "Web Preview"
+  mutable      = true
+  order        = 81
+  icon         = "/icon/code.svg"
+
+  validation {
+    regex = "^[A-Za-z0-9]([A-Za-z0-9 -]{0,30}[A-Za-z0-9])?$"
+    error = "Use 1-32 letters, numbers, spaces, or hyphens, starting and ending with a letter or number."
+  }
+}
+
 data "coder_workspace_preset" "olympus" {
   for_each    = local.workspace_presets[var.profile]
   name        = each.value.name
@@ -632,6 +649,20 @@ locals {
   node_selector = local.selected_node != "" ? {
     "kubernetes.io/hostname" = local.selected_node
   } : {}
+  # The card's slug is the first label of its address:
+  # https://<slug>--<workspace>--<owner>.jacob-neel.dev
+  preview_name    = trimspace(data.coder_parameter.preview_name.value)
+  preview_slug    = lower(replace(local.preview_name, "/[^A-Za-z0-9]+/", "-"))
+  preview_default = local.preview_slug == "web-preview"
+  # Slugs already used by other cards in a workspace of this template.
+  reserved_slugs = [
+    "code-server", "exports", "github-repository", "github-repository-action", "jupyterlab",
+    "codex", "claude-code", "opencode-cli", "pi", "prime-agent", "reasonix", "deepseek-cli", "grok",
+    "deepseek", "openhands", "reasonix-desktop", "diagnostics", "updates",
+  ]
+  preview_slug_taken = contains(local.reserved_slugs, local.preview_slug) && (
+    var.profile == "agent" || contains(["code-server", "github-repository", "github-repository-action", "jupyterlab"], local.preview_slug)
+  )
   gpu_limits = data.coder_parameter.gpu.value != "none" ? {
     "nvidia.com/gpu" = "1"
   } : {}
@@ -848,14 +879,21 @@ module "jupyterlab" {
 resource "coder_app" "web_preview" {
   count        = data.coder_workspace.me.start_count
   agent_id     = coder_agent.main.id
-  slug         = "web-preview"
-  display_name = "Web Preview · :${data.coder_parameter.preview_port.value}"
+  slug         = local.preview_slug
+  display_name = local.preview_default ? "Web Preview · :${data.coder_parameter.preview_port.value}" : local.preview_name
   icon         = "/icon/code.svg"
   group        = "Development"
   order        = 0
   url          = "http://localhost:${data.coder_parameter.preview_port.value}"
   subdomain    = true
   share        = "owner"
+
+  lifecycle {
+    precondition {
+      condition     = !local.preview_slug_taken
+      error_message = "Another card in this workspace already uses that name. Choose a different web preview card name."
+    }
+  }
 }
 
 resource "coder_app" "exports" {
