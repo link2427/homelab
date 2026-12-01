@@ -26,7 +26,7 @@ spec:
       terminationGracePeriodSeconds: 5
       containers:
         - name: universal
-          image: ghcr.io/link2427/olympus-workspace@sha256:6021826481410d5be32885e83df90189504bc36e7509602da82c3cdb423b627c
+          image: ghcr.io/link2427/olympus-workspace@sha256:26fea7b34e44017a03d1955560db23687a4a973c26389504ca92a3f6d87c8996
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
