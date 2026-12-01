@@ -30,8 +30,9 @@ older Kubernetes mounts may have added group access, which DeepSeek rejects.
 
 Atlas's system disk stalls under large image unpacks; read the
 [storage incident](../../../infrastructure/olympus/longhorn/IO-INCIDENT.md).
-The workspace image is therefore rebuilt weekly and on runtime changes, not
-daily, and the pre-puller still updates one node at a time.
+The workspace image is therefore rebuilt monthly and when `runtime/` or
+`skills/` change, not daily and not for template-only changes, and the
+pre-puller still updates one node at a time.
 
 A failed script never marks the workspace unhealthy. Coder reports
 "startup script exited with an error" for the whole workspace when any start
@@ -103,7 +104,7 @@ on one major line with `"major"`. Reasonix is held on 1.x because 2.x ships no
 web UI in its package.
 
 Major releases are staged for `olympus-adopt TOOL`. The image itself is rebuilt
-weekly and on runtime changes, tested offline, then published with immutable
+monthly and on runtime changes, tested offline, then published with immutable
 image digests. Existing workspaces adopt template/image changes only when the
 owner chooses to update/restart; the catalog publisher never creates workspace
 builds or stops a workspace.

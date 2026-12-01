@@ -6,10 +6,11 @@ on:
         description: Rebuild only the catalog publisher, preserving the tested workspace digest
         type: boolean
         default: false
-  # Weekly. Each new workspace image is a multi-gigabyte unpack on every node,
-  # and harness releases already update inside each workspace between builds.
+  # Monthly, for base-image updates. Each new workspace image is a multi-gigabyte
+  # unpack on every node, which stalls the Atlas system disk and fails its
+  # Longhorn replicas. Harness releases update inside each workspace anyway.
   schedule:
-    - cron: '17 8 * * 0'
+    - cron: '17 8 1 * *'
   push:
     branches: [main]
     paths:
@@ -35,20 +36,36 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Select release mode
         id: mode
         env:
           PUBLISHER_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.publisher_only }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           python - <<'PY'
-          import json,os,re
+          import json,os,re,subprocess
           from pathlib import Path
           data=json.loads(Path('apps/olympus/coder/publisher/images.json').read_text())
           pinned=bool(re.fullmatch(r'ghcr.io/link2427/olympus-workspace@sha256:[a-f0-9]{64}',data['workspace']))
           publisher_only=os.environ['PUBLISHER_ONLY']=='true'
           if publisher_only and not pinned:
               raise SystemExit('Publisher-only release requires a verified workspace digest')
-          build_runtime=not publisher_only
+          # A push that changes only templates, the publisher or tests does not
+          # change the workspace image. Rebuilding it would roll an identical
+          # multi-gigabyte image to every node for nothing.
+          image_inputs=('apps/olympus/coder/runtime/','apps/olympus/coder/skills/')
+          image_changed=True
+          if os.environ['GITHUB_EVENT_NAME']=='push' and pinned:
+              try:
+                  changed=subprocess.run(['git','diff','--name-only',os.environ['PUSH_BEFORE'],os.environ['GITHUB_SHA']],
+                                         capture_output=True,text=True,check=True).stdout.split()
+                  image_changed=any(path.startswith(image_inputs) for path in changed)
+              except (subprocess.CalledProcessError,KeyError):
+                  image_changed=True
+          build_runtime=not publisher_only and image_changed
+          print('Workspace image rebuild:', build_runtime)
           with open(os.environ['GITHUB_OUTPUT'],'a') as output:
               output.write('build_runtime='+str(build_runtime).lower()+'\n')
           if not build_runtime:
