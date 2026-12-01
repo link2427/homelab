@@ -1,4 +1,5 @@
-# Temporary recovery canary; this is a separate volume, never the live home.
+# Home of the workspace in daily use (maroon-gerbil-7 on olympus-agent-canary).
+# It began as a recovery clone and was never added to the workspace backups.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -7,6 +8,8 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     olympus.dev/canary: "true"
+    recurring-job.longhorn.io/source: enabled
+    recurring-job.longhorn.io/coder-workspace-backup: enabled
 spec:
   storageClassName: longhorn-fast
   accessModes: [ReadWriteOnce]
