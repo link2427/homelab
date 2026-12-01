@@ -39,7 +39,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: publisher
-              image: ghcr.io/link2427/coder-catalog@sha256:988ae8f8fb5d6da536788ae7a01dd55e6ff07331623565ac6971d7d86e6081d8
+              image: ghcr.io/link2427/coder-catalog@sha256:eec2380eb8613260efd3b91744d7f05b61e058bed4dff38f8926f8294e0d98d6
               imagePullPolicy: IfNotPresent
               env:
                 - name: CODER_URL
