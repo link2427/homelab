@@ -1,0 +1,24 @@
+# A node that powers off no longer strands its workloads. Longhorn force-deletes
+# the Terminating Deployment/StatefulSet pods on a down node so their volumes
+# detach and replacements start elsewhere. This removes the need for the manual
+# node.kubernetes.io/out-of-service taint that kept precision-7810-01 without
+# Longhorn for 19 days in November 2026.
+apiVersion: longhorn.io/v1beta2
+kind: Setting
+metadata:
+  name: node-down-pod-deletion-policy
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+value: delete-both-statefulset-and-deployment-pod
+---
+# The Atlas system SSD stalls for several seconds under image unpacks, backups
+# and rebuilds (see IO-INCIDENT.md). The default 8 s engine-to-replica timeout
+# turned each stall into a failed replica and a full rebuild on the same disk.
+# 30 s is the largest value Longhorn accepts.
+apiVersion: longhorn.io/v1beta2
+kind: Setting
+metadata:
+  name: engine-replica-timeout
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+value: '{"v1":"30","v2":"8"}'
