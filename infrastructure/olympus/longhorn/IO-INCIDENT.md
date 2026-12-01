@@ -45,13 +45,19 @@ that replace it:
 - `engine-replica-timeout` is 30 s instead of 8 s (`failover-settings.yaml`),
   so a stall of a few seconds no longer fails a replica and forces a rebuild
   on the same disk.
-- The workspace image is rebuilt weekly instead of daily.
+- The workspace image is rebuilt monthly and when its own inputs change,
+  not daily and not for template-only changes.
 - Harness release checks run hourly instead of every 15 minutes, and a release
   that fails validation is no longer reinstalled on every run.
 
 Observed the same day: the 04:00 UTC workspace backup and one `du` over a
 56 GiB home each failed every Atlas replica within minutes at the old 8 s
 timeout. The disk itself is unchanged and still the limit.
+
+The 30 s timeout reaches a volume only when its engine next starts (attach or
+pod restart). Rolling out the new workspace image at 05:51 UTC the same day
+again failed every Atlas replica of the volumes that were still attached with
+the old 8 s value. They rebuilt from their other replicas; no workload stopped.
 
 ## Rejected trials and restored configuration
 
