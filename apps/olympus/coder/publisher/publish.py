@@ -92,8 +92,10 @@ def bundle(directory):
     for pattern in ('*.tf', '*.tftpl'):
         for path in directory.glob(pattern):
             files[path.name] = path.read_bytes().replace(b'\r\n', b'\n')
-    for path in (SOURCE / 'runtime/module').glob('*.tf'):
-        files['runtime/' + path.name] = path.read_bytes().replace(b'\r\n', b'\n')
+    # The shared module also carries the scripts both templates read with file().
+    for pattern in ('*.tf', '*.sh'):
+        for path in (SOURCE / 'runtime/module').glob(pattern):
+            files['runtime/' + path.name] = path.read_bytes().replace(b'\r\n', b'\n')
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode='w', format=tarfile.USTAR_FORMAT) as archive:
         for parent in sorted({str(Path(name).parent) for name in files if str(Path(name).parent) != '.'}):
@@ -141,19 +143,44 @@ def wait_import(client, version):
     raise TimeoutError('Template import did not finish within ten minutes')
 
 
-def publish(client, name, entries, images, owner, activate=True, target_name=None):
-    target_name = target_name or name
-    archive = bundle(SOURCE / ('container-forge' if name == 'container-forge' else 'template'))
-    values = variables(name, entries, images, owner)
-    version_name = 'managed-' + fingerprint(archive, values)
+# Set by an administrator on a private twin; the publisher must never reset them.
+# An emptied recovery_home_pvc would start that workspace on a new, empty home.
+PRESERVED = ('recovery_home_pvc',)
+
+
+def find_template(client, name):
     try:
-        template = client.api(f'/organizations/{ORG}/templates/{target_name}')
+        return client.api(f'/organizations/{ORG}/templates/{name}')
     except urllib.error.HTTPError as error:
         if error.code != 404:
             raise
-        template = None
+        return None
+
+
+def preserved_values(client, template):
+    """Read the administrator-set variables of a twin's active version."""
+    data = client.api(f'/templateversions/{template["active_version_id"]}/variables')
+    current = {item['name']: item.get('value') or '' for item in data}
+    return {key: current[key] for key in PRESERVED if key in current}
+
+
+def publish(client, name, entries, images, owner, activate=True, target_name=None, preserve=False):
+    target_name = target_name or name
+    archive = bundle(SOURCE / ('container-forge' if name == 'container-forge' else 'template'))
+    values = variables(name, entries, images, owner)
+    template = find_template(client, target_name)
+    if preserve:
+        if template is None:
+            raise RuntimeError('Only an existing twin template can be refreshed')
+        kept = preserved_values(client, template)
+        missing = [key for key in PRESERVED if key in values and key not in kept]
+        if missing:
+            # Publishing with defaults could detach a workspace from its home volume.
+            raise RuntimeError('Twin settings could not be read: ' + ', '.join(missing))
+        values.update({key: value for key, value in kept.items() if key in values})
+    version_name = 'managed-' + fingerprint(archive, values)
     if template is None and not activate:
-        raise RuntimeError('Creating a production template requires canary promotion first')
+        raise RuntimeError('A template that does not exist yet cannot be validated without activation')
     version = None
     if template:
         try:
@@ -184,7 +211,7 @@ def publish(client, name, entries, images, owner, activate=True, target_name=Non
             'description': 'Olympus workspace with persistent home storage', 'icon': '/icon/code.svg'})
     elif activate and template['active_version_id'] != version['id']:
         client.api(f'/templates/{template["id"]}/versions', 'PATCH', {'id': version['id']})
-    print(f'{target_name}: {version_name} ' + ('active' if activate else 'validated, awaiting canary promotion'), flush=True)
+    print(f'{target_name}: {version_name} ' + ('active' if activate else 'validated, not activated'), flush=True)
     return {'template': target_name, 'template_id': template['id'], 'version_id': version['id'], 'version_name': version_name,
             'active': activate, 'catalog_count': len(entries), 'checked_at': dt.datetime.now(dt.timezone.utc).isoformat()}
 
@@ -217,14 +244,32 @@ def main():
     entries = get_catalog(args.owner, args.include_archived)
     client = Coder()
     results = []
+    failures = []
     for name in ([args.only] if args.only else NAMES):
         if args.canary and name not in ('olympus-agent', 'container-forge'):
             continue
-        activate = args.canary or name not in ('olympus-agent', 'container-forge') or images['promote_runtime']
-        results.append(publish(client, name, entries, images, args.owner, activate,
-                               name + '-canary' if args.canary else None))
+        # Every template follows the repository. A new version changes no running
+        # workspace; the owner adopts it by updating or restarting. One template
+        # failing to import must not hold the others back.
+        targets = [(name + '-canary', False)] if args.canary else [(name, False)]
+        if not args.canary and name in ('olympus-agent', 'container-forge'):
+            # A private twin that already exists (for example one mounted on a
+            # recovered home volume) gets the same fixes as production.
+            targets.append((name + '-canary', True))
+        for target, twin in targets:
+            try:
+                if twin and find_template(client, target) is None:
+                    continue
+                results.append(publish(client, name, entries, images, args.owner, True, target, preserve=twin))
+            except (RuntimeError, TimeoutError, urllib.error.URLError) as error:
+                # HTTPError bodies and import logs can name private repositories.
+                detail = f'HTTP {error.code}' if isinstance(error, urllib.error.HTTPError) else str(error)[:200]
+                failures.append(target)
+                print(f'{target}: not published ({detail}); its active version is unchanged', flush=True)
     output = Path(os.environ.get('PUBLISH_STATUS_FILE', '/tmp/publisher-status.json'))
     output.write_text(json.dumps(results, indent=2) + '\n')
+    if failures:
+        raise SystemExit('Templates not published: ' + ', '.join(failures))
     print(f'Catalog refresh succeeded: {len(entries)} repositories; {len(results)} templates checked.')
 
 

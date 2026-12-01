@@ -8,9 +8,9 @@ access paths, recovery model, and the work completed during the current rebuild.
 ## At a glance
 
 - Kubernetes cluster: `my-cluster` (operational name: **Olympus**)
-- Operating system: Talos Linux `v1.12.6`
-- Kubernetes: `v1.35.2`
-- GitOps: Flux `v2.9.3`, watching `main` in `link2427/homelab`
+- Operating system: Talos Linux `v1.13.12`
+- Kubernetes: `v1.35.10`
+- GitOps: Flux `v2.9.6`, watching `main` in `link2427/homelab`
 - CNI: Flannel; firewall-only kube-router enforces NetworkPolicy
 - Primary remote network: Tailscale
 - Public application ingress: Cloudflare Tunnel
@@ -19,7 +19,7 @@ access paths, recovery model, and the work completed during the current rebuild.
 - NAS and media storage: Atlas DATA-2 at `10.0.0.5`
 - Off-site volume backups: Cloudflare R2
 - Cluster console: Headlamp
-- Development platform: Coder `v2.35.3`
+- Development platform: Coder `v2.38.6`
 - Identity provider: Authentik `2026.5.6`
 
 The active cluster has four x86-64 nodes. The former Raspberry Pi nodes are
@@ -369,6 +369,21 @@ canonical copy under `~/.agents/skills`, and links the native discovery paths
 for Codex, Claude Code, OpenCode, Prime Agent, and Reasonix. Managed global
 instruction blocks tell every agent to load the skill for workspace operations.
 
+### Workspace reliability
+
+All five templates follow this repository; there is no promotion gate. A new
+template version changes no running workspace until its owner updates or
+restarts it. Automatic placement never uses `optiplex-hermes`. Each workspace
+reserves a quarter of its memory limit. Bulk storage is one copy on
+`precision-7810-01` and is offline whenever that machine is.
+
+Every template restarts the executables in `~/.config/olympus/autostart.d`
+when the workspace starts and within a minute after one exits. The `openhands`
+workspace uses this for OpenHands Agent Canvas. Agent tool releases are checked
+hourly; a release that fails validation is deleted and held instead of being
+reinstalled on every run. See
+[Coder reliability](../apps/olympus/coder/RELIABILITY.md).
+
 ### Container Forge
 
 `container-forge` authors Dockerfiles with the same GitHub repository selector
@@ -547,6 +562,14 @@ debug view before relying on cache timings alone.
 Before shutting down a Precision worker, stop or move GPU workspaces pinned to
 it, then cordon and drain it according to the workload disruption policy. A
 single-replica bulk volume on the 7810 cannot run while that node is offline.
+
+When a worker dies, Longhorn moves its Deployment and StatefulSet pods by
+itself (`node-down-pod-deletion-policy`). Do not apply the
+`node.kubernetes.io/out-of-service` taint as a routine step: it also evicts
+Longhorn from the node, and a forgotten one kept `precision-7810-01` without
+storage for 19 days in November 2026. The
+[node guard](../infrastructure/olympus/node-guard/README.md) removes that taint
+once a node has been Ready for ten minutes.
 
 Do not casually shut down `optiplex-hermes`: it is the sole control plane and
 etcd member. Establish additional control-plane members before treating control

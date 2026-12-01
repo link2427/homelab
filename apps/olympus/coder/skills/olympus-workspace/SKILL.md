@@ -55,6 +55,26 @@ is started; opening it while the port is idle can still return a proxy error.
 Preview routes stop when the workspace stops and are owner-only; do not weaken
 sharing or add an unauthenticated tunnel unless Jacob explicitly requests it.
 
+## Keep a service running
+
+A process started by hand ends when the workspace pod restarts, which also
+happens when its node reboots. To have a service start with the workspace and
+come back within a minute after it exits, put an executable that stays in the
+foreground in `~/.config/olympus/autostart.d`:
+
+```bash
+mkdir -p ~/.config/olympus/autostart.d
+cat > ~/.config/olympus/autostart.d/my-app <<'EOF'
+#!/bin/sh
+cd "$HOME/project/my-app"
+exec npm run start -- --host 127.0.0.1 --port 3000
+EOF
+chmod +x ~/.config/olympus/autostart.d/my-app
+```
+
+Its output is in `~/.local/state/olympus/autostart/my-app.log`. Remove the file
+to stop it from returning. Do not use this for one-off commands.
+
 ## Use Reasonix Desktop or CLI
 
 In agent-capable templates, **Reasonix Desktop** is the preferred browser UI and

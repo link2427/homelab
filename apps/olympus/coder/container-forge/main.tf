@@ -523,6 +523,20 @@ resource "coder_agent" "main" {
   startup_script_behavior = "non-blocking"
 }
 
+# Starts, and restarts within a minute, every executable in
+# ~/.config/olympus/autostart.d.
+resource "coder_script" "autostart" {
+  count              = data.coder_workspace.me.start_count
+  agent_id           = coder_agent.main.id
+  display_name       = "Keep user services running"
+  icon               = "/icon/terminal.svg"
+  run_on_start       = true
+  start_blocks_login = false
+  cron               = "30 * * * * *"
+  timeout            = 30
+  script             = file("${path.module}/runtime/autostart.sh")
+}
+
 module "git_clone" {
   count      = data.coder_workspace.me.start_count > 0 && local.repository_mode == "existing" ? 1 : 0
   source     = "registry.coder.com/coder/git-clone/coder"
@@ -839,8 +853,8 @@ resource "kubernetes_deployment_v1" "main" {
 
           resources {
             requests = {
-              cpu    = "250m"
-              memory = "512Mi"
+              cpu    = "500m"
+              memory = "2Gi"
             }
             limits = {
               cpu    = "4"

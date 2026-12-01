@@ -30,6 +30,13 @@ ROOT = Path(os.environ.get("OLYMPUS_TOOL_ROOT", HOME / ".local/share/olympus/too
 BASE = Path(os.environ.get("OLYMPUS_BASELINE", "/opt/olympus/tools"))
 BIN = Path("/opt/olympus/bin")
 VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+[a-zA-Z0-9.+_-]*$")
+MINIMUM_FREE = 3 * 1024 ** 3
+RETRY_FLOOR = 3600      # a release that fails validation waits an hour,
+RETRY_CEILING = 86400   # doubling up to once a day, before it is tried again
+
+
+class LowDisk(RuntimeError):
+    """The home volume is too full to stage another release."""
 
 
 def now():
@@ -67,8 +74,11 @@ def lock(name, shared=False, blocking=False):
         yield stream
 
 
-def fetch(url, binary=False):
-    request = urllib.request.Request(url, headers={"User-Agent": "Olympus-Coder/1"})
+def fetch(url, binary=False, accept=None):
+    headers = {"User-Agent": "Olympus-Coder/1"}
+    if accept:
+        headers["Accept"] = accept
+    request = urllib.request.Request(url, headers=headers)
     for attempt in range(3):
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
@@ -97,6 +107,17 @@ def download(url, destination, digest=None):
 
 def latest(tool):
     spec = TOOLS[tool]
+    if "package" in spec and spec.get("major"):
+        # The newest major is not always usable here (Reasonix 2 ships no web UI).
+        data = fetch("https://registry.npmjs.org/" + spec["package"],
+                     accept="application/vnd.npm.install-v1+json")
+        line = re.compile(r"^" + re.escape(str(spec["major"])) + r"\.[0-9]+\.[0-9]+$")
+        versions = [v for v in data["versions"] if line.fullmatch(v)]
+        if not versions:
+            raise ValueError("No release on the pinned major line")
+        version = max(versions, key=lambda v: tuple(int(part) for part in v.split(".")))
+        return version, {"source": spec["package"] + "@" + version,
+                         "integrity": data["versions"][version]["dist"].get("integrity", "")}
     if "package" in spec:
         data = fetch("https://registry.npmjs.org/" + spec["package"] + "/latest")
         return data["version"], {"source": spec["package"] + "@" + data["version"],
@@ -115,7 +136,7 @@ def latest(tool):
 def selected(tool):
     for root in (ROOT, BASE):
         link = root / tool / "current"
-        if link.is_symlink() and (link / "ready.json").exists():
+        if link.is_symlink() and (link / "ready.json").exists() and binary(tool, link).exists():
             return link.resolve()
     raise RuntimeError(f"{tool} is unavailable; run olympus-agent-update {tool} or open Diagnostics")
 
@@ -241,8 +262,8 @@ def install(tool, version, release, baseline=False):
     prebuilt = BASE / tool / version
     if not baseline and (prebuilt / "ready.json").exists() and binary(tool, prebuilt).is_file():
         return prebuilt
-    if shutil.disk_usage(ROOT).free < 3 * 1024 ** 3:
-        raise RuntimeError("Less than 3 GiB free; retaining installed tools")
+    if shutil.disk_usage(ROOT).free < MINIMUM_FREE:
+        raise LowDisk("Home disk has under 3 GiB free; updates are paused until space is freed")
     if directory.exists():
         # Only an incomplete install beneath the dedicated tool root is removable.
         directory.resolve().relative_to(ROOT.resolve())
@@ -256,27 +277,32 @@ def install(tool, version, release, baseline=False):
         testhome = Path(tmp)
         env = env_for(tool, directory, home=testhome, offline=False)
         print(f"\n{now()} installing {tool} {version}", file=log, flush=True)
-        if tool == "grok":
-            (directory / "bin").mkdir()
-            release["sha256"] = download(release["source"], binary(tool, directory))
-            binary(tool, directory).chmod(0o755)
-        else:
-            source = release["source"]
-            if tool == "prime-agent":
-                archive = directory / "release.tgz"
-                download(source, archive, release["digest"])
-                source = str(archive)
-            run_checked(["npm", "install", "--global", "--prefix", directory,
-                         "--no-audit", "--no-fund", "--loglevel=error", "--progress=false", source], log, env, 600)
-        run_checked([binary(tool, directory), "--version"], log, env, 45)
-        run_checked([binary(tool, directory), "--help"], log, env, 45)
-        if tool == "openhands":
-            warm_canvas(directory, log, env)
-        if tool == "deepseek":
-            env["DSH_HOME"] = str(directory / "dsh-seed")
-            run_checked([binary(tool, directory), "web", "--help"], log, env, 600)
-        smoke_web(tool, directory, log, env, testhome)
-        atomic_json(directory / "ready.json", {"version": version, "installed_at": now(), **release})
+        try:
+            if tool == "grok":
+                (directory / "bin").mkdir()
+                release["sha256"] = download(release["source"], binary(tool, directory))
+                binary(tool, directory).chmod(0o755)
+            else:
+                source = release["source"]
+                if tool == "prime-agent":
+                    archive = directory / "release.tgz"
+                    download(source, archive, release["digest"])
+                    source = str(archive)
+                run_checked(["npm", "install", "--global", "--prefix", directory,
+                             "--no-audit", "--no-fund", "--loglevel=error", "--progress=false", source], log, env, 600)
+            run_checked([binary(tool, directory), "--version"], log, env, 45)
+            run_checked([binary(tool, directory), "--help"], log, env, 45)
+            if tool == "openhands":
+                warm_canvas(directory, log, env)
+            if tool == "deepseek":
+                env["DSH_HOME"] = str(directory / "dsh-seed")
+                run_checked([binary(tool, directory), "web", "--help"], log, env, 600)
+            smoke_web(tool, directory, log, env, testhome)
+            atomic_json(directory / "ready.json", {"version": version, "installed_at": now(), **release})
+        except BaseException:
+            # A rejected release must not stay on the home volume.
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
     return directory
 
 
@@ -315,11 +341,51 @@ def cleanup(tool):
             pass
 
 
+def prune(tool):
+    """Remove half-installed releases and lease files of releases that are gone."""
+    parent = ROOT / tool
+    if parent.is_dir():
+        for directory in parent.iterdir():
+            if directory.is_symlink() or not directory.is_dir() or (directory / "ready.json").exists():
+                continue
+            directory.resolve().relative_to(ROOT.resolve())
+            shutil.rmtree(directory, ignore_errors=True)
+    prefix = "lease-" + tool + "-"
+    for path in STATE.glob(prefix + "*.lock"):
+        version = path.name[len(prefix):-len(".lock")]
+        if (ROOT / tool / version).exists() or (BASE / tool / version).exists():
+            continue
+        try:
+            with path.open("a") as stream:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def held_until(status, version):
+    """Return when a release that already failed validation may be tried again."""
+    failed = status.get("failed") or {}
+    if failed.get("version") != version:
+        return None
+    try:
+        wait = min(RETRY_CEILING, RETRY_FLOOR * 2 ** (max(1, int(failed.get("count", 1))) - 1))
+        until = dt.datetime.fromisoformat(failed["at"]) + dt.timedelta(seconds=wait)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return until if dt.datetime.now(dt.timezone.utc) < until else None
+
+
 def update(tool_names, baseline=False):
     ROOT.mkdir(parents=True, exist_ok=True)
     failures = 0
     try:
         with lock("update"):
+            if not baseline:
+                for tool in TOOLS:
+                    with contextlib.suppress(Exception):
+                        prune(tool)
+            reclaimed = False
             for tool in tool_names:
                 validated = False
                 status = read_json(STATE / f"{tool}.json")
@@ -327,7 +393,33 @@ def update(tool_names, baseline=False):
                 try:
                     version, release = latest(tool)
                     status["available"] = version
-                    directory = install(tool, version, release, baseline)
+                    retry = None if baseline else held_until(status, version)
+                    if retry:
+                        # Reinstalling a known-bad release every run only wears the disk.
+                        status["error"] = f"{version} failed validation; next attempt after {retry.isoformat(timespec='minutes')}"
+                        print(f"{tool}: {version} is held after a failed validation; working version retained", flush=True)
+                        atomic_json(STATE / f"{tool}.json", status)
+                        continue
+                    try:
+                        try:
+                            directory = install(tool, version, release, baseline)
+                        except LowDisk:
+                            if reclaimed or baseline:
+                                raise
+                            # Drop superseded releases of every tool once, then retry.
+                            reclaimed = True
+                            for other in TOOLS:
+                                with contextlib.suppress(Exception):
+                                    cleanup(other)
+                            directory = install(tool, version, release, baseline)
+                    except LowDisk:
+                        raise
+                    except Exception:
+                        failed = status.get("failed") or {}
+                        count = int(failed.get("count", 0)) + 1 if failed.get("version") == version else 1
+                        status["failed"] = {"version": version, "at": now(), "count": count}
+                        raise
+                    status.pop("failed", None)
                     validated = True
                     try:
                         old = selected(tool).name
@@ -437,9 +529,22 @@ def doctor(compact=False):
         except RuntimeError:
             version = "unavailable"
         entries.append((tool, version, data.get("available", "unchecked"), data.get("error", "")))
+    try:
+        usage = shutil.disk_usage(HOME)
+        disk = f"{usage.free / 1024 ** 3:.1f} GiB free of {usage.total / 1024 ** 3:.0f} GiB"
+        low = usage.free < MINIMUM_FREE
+    except OSError:
+        disk, low = "unknown", False
     if compact:
-        failed = sum(bool(e[3]) or e[1] == "unavailable" for e in entries)
-        print(f"{len(entries) - failed}/{len(entries)} tools ready; " + (f"{failed} need attention" if failed else "updates every 15m"))
+        # A newer release that is waiting or failed does not make the working one unusable.
+        broken = sum(e[1] == "unavailable" for e in entries)
+        waiting = sum(bool(e[3]) and e[1] != "unavailable" for e in entries)
+        parts = [f"{len(entries) - broken}/{len(entries)} tools ready"]
+        if waiting:
+            parts.append(f"{waiting} updates waiting")
+        if low:
+            parts.append("home disk nearly full, updates paused")
+        print("; ".join(parts))
     else:
         running = running_versions()
         print(f"{'HARNESS':15} {'NEW SESSIONS':18} {'RUNNING':18} {'LATEST':18} STATUS")
@@ -447,6 +552,7 @@ def doctor(compact=False):
             active = ','.join(sorted(running[tool])) or '-'
             print(f"{tool:15} {version:18} {active:18} {available:18} {error or 'Ready'}")
         print('Last update check:', read_json(STATE / 'last-update.json').get('finished_at', 'not checked yet'))
+        print('Home disk:', disk + (' - free space to resume updates' if low else ''))
         print("\nRunning sessions keep their versions. Saved tasks resume only when you choose.")
         print("\nolympus-agent-update [tool]   Check and stage releases")
         print("olympus-adopt TOOL           Adopt a staged major update")
@@ -498,7 +604,7 @@ directory={workspace}
 autostart=true
 autorestart=true
 startsecs=3
-startretries=3
+startretries=8
 stopsignal=TERM
 stopasgroup=true
 killasgroup=true
@@ -566,12 +672,16 @@ def main():
     parser.add_argument("args", nargs="*")
     parser.add_argument("--baseline", action="store_true")
     parser.add_argument("--compact", action="store_true")
+    parser.add_argument("--strict", action="store_true", help="exit non-zero when a release check fails")
     args, extra = parser.parse_known_args()
     if args.command == "update":
         names = args.args or list(TOOLS)
         if any(t not in TOOLS for t in names):
             parser.error("Unknown harness")
-        return update(names, args.baseline)
+        failed = update(names, args.baseline)
+        # Coder marks the whole workspace unhealthy when a startup script fails.
+        # A registry outage or a bad upstream release leaves every tool working.
+        return failed if args.baseline or args.strict else 0
     if args.command == "run":
         return launch(args.args[0], args.args[1:] + extra)
     if args.command == "init":
