@@ -46,7 +46,8 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      activeDeadlineSeconds: 120
+      # Generous: a pod that lands during an Atlas disk stall can take minutes to start.
+      activeDeadlineSeconds: 600
       backoffLimit: 0
       ttlSecondsAfterFinished: 86400
       template:
@@ -56,6 +57,15 @@ spec:
         spec:
           serviceAccountName: node-guard
           restartPolicy: Never
+          affinity:
+            nodeAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  preference:
+                    matchExpressions:
+                      - key: kubernetes.io/hostname
+                        operator: NotIn
+                        values: [atlas]
           securityContext:
             runAsNonRoot: true
             runAsUser: 65534
