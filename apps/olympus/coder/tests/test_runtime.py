@@ -101,12 +101,98 @@ class RuntimeTests(unittest.TestCase):
 
     def test_incomplete_or_broken_home_install_falls_back(self):
         fallback = runtime.BASE / 'codex/1.0.0'
-        fallback.mkdir(parents=True)
+        (fallback / 'bin').mkdir(parents=True)
+        (fallback / 'bin/codex').write_text('image executable')
         runtime.atomic_json(fallback / 'ready.json', {'version': '1.0.0'})
         (fallback.parent / 'current').symlink_to(fallback)
         (runtime.ROOT / 'codex/current').unlink()
         (runtime.ROOT / 'codex/current').symlink_to(runtime.ROOT / 'missing')
         self.assertEqual(runtime.selected('codex'), fallback)
+
+    def test_release_without_its_executable_is_not_selected(self):
+        (self.old / 'bin/codex').unlink()
+        with self.assertRaises(RuntimeError):
+            runtime.selected('codex')
+
+    def test_failed_release_is_removed_and_not_retried_every_run(self):
+        attempts = []
+
+        def broken(args, log, env=None, timeout=600, cwd=None):
+            attempts.append(args)
+            raise RuntimeError('npm exited 1')
+        usage = type('Usage', (), {'free': 50 * 1024 ** 3})()
+        with patch.object(runtime, 'latest', return_value=('1.1.0', {'source': 'codex@1.1.0'})), \
+                patch.object(runtime, 'run_checked', side_effect=broken), \
+                patch.object(runtime.shutil, 'disk_usage', return_value=usage):
+            self.assertEqual(runtime.update(['codex']), 1)
+            self.assertFalse((runtime.ROOT / 'codex/1.1.0').exists(), 'Rejected release left on disk')
+            self.assertEqual(runtime.update(['codex']), 0, 'A held release is not a new failure')
+        self.assertEqual(len(attempts), 1, 'The rejected release was installed again')
+        status = runtime.read_json(runtime.STATE / 'codex.json')
+        self.assertEqual(status['failed']['version'], '1.1.0')
+        self.assertIn('failed validation', status['error'])
+        self.assertEqual(runtime.selected('codex'), self.old)
+
+    def test_newer_release_is_tried_despite_an_earlier_failure(self):
+        runtime.atomic_json(runtime.STATE / 'codex.json',
+                            {'failed': {'version': '1.1.0', 'at': runtime.now(), 'count': 3}})
+        new = self.version('1.2.0')
+        with patch.object(runtime, 'latest', return_value=('1.2.0', {})), patch.object(runtime, 'install', return_value=new):
+            self.assertEqual(runtime.update(['codex']), 0)
+        self.assertEqual(runtime.selected('codex'), new)
+        self.assertNotIn('failed', runtime.read_json(runtime.STATE / 'codex.json'))
+
+    def test_hold_expires(self):
+        old = (runtime.dt.datetime.now(runtime.dt.timezone.utc) - runtime.dt.timedelta(hours=2)).isoformat()
+        self.assertIsNone(runtime.held_until({'failed': {'version': '1.1.0', 'at': old, 'count': 1}}, '1.1.0'))
+        self.assertIsNotNone(runtime.held_until({'failed': {'version': '1.1.0', 'at': old, 'count': 3}}, '1.1.0'))
+        self.assertIsNone(runtime.held_until({'failed': {'version': '1.1.0', 'at': old, 'count': 3}}, '1.2.0'))
+        self.assertIsNone(runtime.held_until({'failed': {'version': '1.1.0', 'at': 'garbage'}}, '1.1.0'))
+
+    def test_update_removes_half_installed_releases_and_dead_leases(self):
+        partial = runtime.ROOT / 'codex/0.9.0/lib'
+        partial.mkdir(parents=True)
+        runtime.STATE.mkdir(exist_ok=True)
+        dead = runtime.STATE / 'lease-codex-0.8.0.lock'
+        dead.write_text('')
+        live = runtime.STATE / 'lease-codex-1.0.0.lock'
+        live.write_text('')
+        with patch.object(runtime, 'latest', return_value=('1.0.0', {})):
+            self.assertEqual(runtime.update(['codex']), 0)
+        self.assertFalse(partial.parent.exists())
+        self.assertFalse(dead.exists())
+        self.assertTrue(live.exists())
+        self.assertEqual(runtime.selected('codex'), self.old)
+
+    def test_low_disk_is_not_recorded_as_a_bad_release(self):
+        usage = type('Usage', (), {'free': 1024})()
+        with patch.object(runtime, 'latest', return_value=('1.1.0', {'source': 'unused'})), \
+                patch.object(runtime.shutil, 'disk_usage', return_value=usage):
+            self.assertEqual(runtime.update(['codex']), 1)
+        status = runtime.read_json(runtime.STATE / 'codex.json')
+        self.assertNotIn('failed', status)
+        self.assertIn('under 3 GiB', status['error'])
+
+    def test_pinned_major_ignores_a_newer_major(self):
+        packument = {'versions': {v: {'dist': {'integrity': 'sha512-' + v}} for v in
+                                  ('1.39.7', '1.39.11', '1.4.0', '2.61.0', '1.40.0-rc.1')}}
+        with patch.dict(runtime.TOOLS, {'reasonix': {'package': 'reasonix', 'major': 1, 'bin': 'reasonix', 'config': []}}), \
+                patch.object(runtime, 'fetch', return_value=packument):
+            version, release = runtime.latest('reasonix')
+        self.assertEqual(version, '1.39.11')
+        self.assertEqual(release['source'], 'reasonix@1.39.11')
+
+    def test_failed_check_does_not_fail_the_workspace_start(self):
+        env = {**os.environ, 'HOME': str(runtime.HOME), 'OLYMPUS_STATE': str(runtime.STATE),
+               'OLYMPUS_TOOL_ROOT': str(runtime.ROOT), 'OLYMPUS_BASELINE': str(runtime.BASE),
+               'https_proxy': 'http://127.0.0.1:9', 'HTTPS_PROXY': 'http://127.0.0.1:9'}
+        script = str(SOURCE / 'runtime/olympus-runtime.py')
+        with patch.object(runtime, 'fetch', side_effect=OSError('offline')):
+            self.assertEqual(runtime.update(['codex']), 1)
+        quiet = subprocess.run([sys.executable, script, 'update', 'codex'], env=env, capture_output=True, timeout=60)
+        self.assertEqual(quiet.returncode, 0, quiet.stderr)
+        strict = subprocess.run([sys.executable, script, 'update', 'codex', '--strict'], env=env, capture_output=True, timeout=60)
+        self.assertEqual(strict.returncode, 1)
 
     def test_invalid_version_never_becomes_a_path(self):
         with self.assertRaises(ValueError):

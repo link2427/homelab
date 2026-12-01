@@ -28,10 +28,44 @@ The Forge builder also skips recursive ownership changes on an existing home.
 Startup and recovery restore owner-only permissions on DeepSeek's credentials;
 older Kubernetes mounts may have added group access, which DeepSeek rejects.
 
-The initial rollout is currently held by a reproduced Atlas storage problem.
-Read the [storage incident](../../../infrastructure/olympus/longhorn/IO-INCIDENT.md)
-before changing the image pin or promotion gate. Cached-image startup and an
-idle soak do not establish that future cold image rotation is safe.
+Atlas's system disk stalls under large image unpacks; read the
+[storage incident](../../../infrastructure/olympus/longhorn/IO-INCIDENT.md).
+The workspace image is therefore rebuilt weekly and on runtime changes, not
+daily, and the pre-puller still updates one node at a time.
+
+A failed script never marks the workspace unhealthy. Coder reports
+"startup script exited with an error" for the whole workspace when any start
+script returns non-zero, so every script here reports its problem and exits
+zero: a registry outage, a slow OpenHands start or a bad upstream release
+leaves a working workspace that says so in Diagnostics.
+
+## Your own services
+
+Every template runs **Keep user services running** at start and once a minute.
+It starts each executable file in `~/.config/olympus/autostart.d` and starts it
+again when it exits. A program must stay in the foreground. Output goes to
+`~/.local/state/olympus/autostart/NAME.log`.
+
+```sh
+mkdir -p ~/.config/olympus/autostart.d
+ln -s ~/openhands/start.sh ~/.config/olympus/autostart.d/openhands
+```
+
+This is what brings a self-installed service back after a pod restart or a node
+reboot. Remove the file, or its execute bit, to stop it from returning.
+
+## Placement and resources
+
+Automatic placement never uses `optiplex-hermes`, the only control-plane
+machine. A workspace reserves a quarter of its memory limit (at least 1 GiB),
+so the scheduler sees real demand and a busy node does not evict workspaces
+first. In Linux, GPU and Build workspaces the editor is installed once under
+`~/.local/share/olympus/code-server`; it used to be downloaded into `/tmp` on
+every pod start.
+
+Bulk storage keeps one copy on `precision-7810-01`. A workspace on it is
+offline whenever that machine is. Use fast storage for anything that must stay
+up.
 
 The unprivileged supervisor restarts failed services, including cleaning up that
 service's orphaned child processes after a launcher crash. A minute-by-minute
@@ -55,14 +89,21 @@ setup or health tests.
 
 ## Updates
 
-Coder checks all nine harnesses at startup and every 15 minutes. Each release is
+Coder checks all nine harnesses at startup and once an hour. Each release is
 installed in a separate directory, checked with its CLI and, where applicable,
 its web/backend readiness endpoints, then atomically selected for new sessions.
 Running sessions retain their original executable and dependencies. Restart a
 browser service when its current task is finished to adopt a new version.
 
+A release that fails validation is deleted at once and held: one hour, then
+doubling up to a day, before it is tried again. A newer release is tried
+immediately. Before this, a rejected release was reinstalled every 15 minutes
+without end; Reasonix 2 did that for eight weeks. `tools.json` can hold a tool
+on one major line with `"major"`. Reasonix is held on 1.x because 2.x ships no
+web UI in its package.
+
 Major releases are staged for `olympus-adopt TOOL`. The image itself is rebuilt
-daily and on runtime changes, tested offline, then published with immutable
+weekly and on runtime changes, tested offline, then published with immutable
 image digests. Existing workspaces adopt template/image changes only when the
 owner chooses to update/restart; the catalog publisher never creates workspace
 builds or stops a workspace.
@@ -70,7 +111,11 @@ builds or stops a workspace.
 CLI releases live in `~/.local/share/olympus/tools`. A process lock serializes
 updates; inherited shared leases protect files used by running sessions.
 Cleanup preserves the selected version, previous version, pending major update,
-recent releases, and active leases. Less than 3 GiB free prevents a new install.
+recent releases, and active leases. Each check also removes half-installed
+releases and lease files of releases that no longer exist. With less than
+3 GiB free, superseded releases are removed once; if that is not enough,
+updates pause, every working version stays selected, and Diagnostics and the
+**Agent tools** line on the workspace page say the disk is nearly full.
 Configuration snapshots before first launch of a new version retain the five
 most recent per tool in `~/.local/state/olympus/recovery`, with mode 0600.
 
@@ -117,19 +162,24 @@ kubectl -n coder logs job/JOB_NAME
 
 ## Rollout and validation
 
-`publisher/images.json` is the source of image pins. Keep `promote_runtime` false
-during the initial 24-hour Agent/Forge canary. The publisher can validate new
-production template versions while leaving their active versions unchanged.
-Linux, GPU, and Build catalog refreshes continue normally.
+`publisher/images.json` is the source of image pins. Every template follows
+the repository: the publisher activates each new version on all five
+templates. A new version changes no running workspace; the owner adopts it by
+updating or restarting.
 
-Scheduled image releases preserve the pinned workspace image while this initial
-gate is closed. After the full soak passes, set `promote_runtime` true while
-retaining that exact tested workspace digest, then dispatch the
-`coder-workspaces.yml` workflow with `publisher_only=true`. This updates the
-publisher's promotion gate without replacing the canary image. Subsequent daily
-workspace builds resume their offline checks and immutable publication.
+There is no promotion gate. From September 9 to December 1, 2026 a gate kept
+`olympus-agent` and `container-forge` on their September 6 versions and left
+the `-canary` twins unpublished, so no fix reached the workspace in daily use
+for twelve weeks. Do not reintroduce a standing gate; test a risky change in a
+throwaway template (`coder templates push`) and a throwaway workspace instead.
 
-Create canary templates with `publish.py --canary`. For an Agent recovery test,
+A private twin (`olympus-agent-canary`, `container-forge-canary`) that already
+exists is refreshed in the same run. The publisher reads the twin's
+administrator-set `recovery_home_pvc` from its active version and carries it
+over. If that value cannot be read, the twin is not published: a version with
+the default would start its workspace on a new, empty home.
+
+Create a twin with `publish.py --canary`. For an Agent recovery test,
 `--canary-home-pvc` accepts an already cloned same-namespace home PVC. The source
 workspace must never be passed as the recovery PVC: use a distinct Longhorn
 CSI clone, owned by the same user. This administrator-only option is empty in

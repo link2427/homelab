@@ -333,7 +333,7 @@ data "coder_parameter" "home_disk_size" {
 data "coder_parameter" "storage_tier" {
   name         = "storage_tier"
   display_name = "Storage tier"
-  description  = "Fast uses two SSD replicas; resilient uses three replicas; bulk uses the single HDD and daily backup."
+  description  = "Fast uses two SSD replicas; resilient uses three replicas. Bulk has one copy on precision-7810-01 and is offline whenever that machine is."
   form_type    = "radio"
   default      = local.selected_profile.storage_tier
   mutable      = false
@@ -357,7 +357,7 @@ data "coder_parameter" "storage_tier" {
   option {
     name        = "Bulk HDD · 1 replica + backup"
     value       = "bulk"
-    description = "Large and economical; slower, with recovery from the daily R2 backup."
+    description = "Large and slow. Unavailable while precision-7810-01 is down; not for anything that must stay up."
     icon        = "/icon/database.svg"
   }
 }
@@ -375,7 +375,7 @@ data "coder_parameter" "node_placement" {
   option {
     name        = "Automatic"
     value       = "auto"
-    description = "Let Kubernetes place the workspace according to available capacity."
+    description = "Let Kubernetes choose a worker. The control-plane machine is never used."
     icon        = "/icon/k8s.svg"
   }
 
@@ -635,6 +635,12 @@ locals {
   gpu_limits = data.coder_parameter.gpu.value != "none" ? {
     "nvidia.com/gpu" = "1"
   } : {}
+  # Reserve a quarter of the memory limit so the scheduler sees real demand and
+  # a busy node evicts workspaces last instead of first.
+  memory_request_mib = max(1024, floor(tonumber(data.coder_parameter.memory.value) * 256))
+  # optiplex-hermes is the only control plane. A workspace that exhausts its
+  # memory or disk would take the Kubernetes API down with it.
+  control_plane_nodes = ["optiplex-hermes"]
   profile_environment = merge(
     {
       "OLYMPUS_CODER_ACCESS_URL"         = "https://coder.jacob-neel.dev"
@@ -694,8 +700,10 @@ resource "coder_agent" "main" {
 
   startup_script_behavior = "non-blocking"
   startup_script          = var.profile == "agent" ? "" : <<-EOT
-    set -eu
-    mkdir -p /home/coder/project /home/coder/.local/bin
+    # Nothing here is required for login. Report problems and keep going, so a
+    # registry outage never marks the workspace as failed.
+    set -u
+    mkdir -p /home/coder/project /home/coder/.local/bin /home/coder/.config/olympus/autostart.d
     olympus_context_installer="$(mktemp /tmp/olympus-context.XXXXXX)"
     if curl --retry 5 --retry-delay 2 --fail --retry-all-errors -fsSL \
       "https://raw.githubusercontent.com/link2427/homelab/main/apps/olympus/coder/skills/olympus-workspace/scripts/install-olympus-workspace" \
@@ -712,7 +720,7 @@ resource "coder_agent" "main" {
       git config --global credential.useHttpPath true
       git config --global push.autoSetupRemote true
     fi
-    printf '%s\n' '${var.profile}' > /home/coder/.olympus-profile
+    printf '%s\n' '${var.profile}' > /home/coder/.olympus-profile || true
 
     %{if var.profile == "gpu"~}
     mkdir -p /home/coder/.cache/huggingface \
@@ -729,6 +737,7 @@ resource "coder_agent" "main" {
         print(f"GPU: {torch.cuda.get_device_name(0)}")
     PY
     %{endif~}
+    exit 0
   EOT
 
   metadata {
@@ -753,6 +762,17 @@ resource "coder_agent" "main" {
     script       = "coder stat disk --path $${HOME}"
     interval     = 60
     timeout      = 1
+  }
+
+  dynamic "metadata" {
+    for_each = var.profile == "agent" ? [1] : []
+    content {
+      display_name = "Agent tools"
+      key          = "4_agent_tools"
+      script       = "/opt/olympus/bin/olympus-doctor --compact 2>/dev/null || echo 'Starting'"
+      interval     = 300
+      timeout      = 15
+    }
   }
 
   metadata {
@@ -791,13 +811,31 @@ resource "coder_script" "browser_assisted_repository" {
   depends_on = [data.coder_external_auth.github, terraform_data.repository_request]
 }
 
+# Starts, and restarts within a minute, every executable in
+# ~/.config/olympus/autostart.d. This is how a self-installed service such as
+# OpenHands comes back after a pod restart without anyone logging in.
+resource "coder_script" "autostart" {
+  count              = data.coder_workspace.me.start_count
+  agent_id           = coder_agent.main.id
+  display_name       = "Keep user services running"
+  icon               = "/icon/terminal.svg"
+  run_on_start       = true
+  start_blocks_login = false
+  cron               = "30 * * * * *"
+  timeout            = 30
+  script             = file("${path.module}/runtime/autostart.sh")
+}
+
 module "code_server" {
-  count      = var.profile != "agent" ? data.coder_workspace.me.start_count : 0
-  source     = "registry.coder.com/coder/code-server/coder"
-  version    = "1.5.2"
-  agent_id   = coder_agent.main.id
-  folder     = local.workspace_dir
-  use_cached = true
+  count    = var.profile != "agent" ? data.coder_workspace.me.start_count : 0
+  source   = "registry.coder.com/coder/code-server/coder"
+  version  = "1.5.2"
+  agent_id = coder_agent.main.id
+  folder   = local.workspace_dir
+  # Keep the editor on the home volume. The default /tmp location is empty after
+  # every pod restart, which made VS Code depend on a GitHub download each time.
+  install_prefix = "/home/coder/.local/share/olympus/code-server"
+  use_cached     = true
 }
 
 module "jupyterlab" {
@@ -1005,8 +1043,8 @@ resource "kubernetes_deployment_v1" "main" {
 
           resources {
             requests = {
-              cpu    = "250m"
-              memory = "512Mi"
+              cpu    = "500m"
+              memory = "${local.memory_request_mib}Mi"
             }
             limits = merge({
               cpu    = data.coder_parameter.cpu.value
@@ -1030,6 +1068,21 @@ resource "kubernetes_deployment_v1" "main" {
         }
 
         affinity {
+          dynamic "node_affinity" {
+            for_each = local.selected_node == "" ? [1] : []
+            content {
+              required_during_scheduling_ignored_during_execution {
+                node_selector_term {
+                  match_expressions {
+                    key      = "kubernetes.io/hostname"
+                    operator = "NotIn"
+                    values   = local.control_plane_nodes
+                  }
+                }
+              }
+            }
+          }
+
           pod_anti_affinity {
             preferred_during_scheduling_ignored_during_execution {
               weight = 1

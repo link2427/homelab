@@ -13,6 +13,12 @@ a disposable image-builder pod in the isolated `coder-forge` namespace.
 | `olympus-gpu` | `gpu` | CUDA 12.6 PyTorch development with JupyterLab and persistent model/kernel caches | Fast SSD, 2 replicas |
 | `olympus-build` | `build` | Large builds and caches pinned to the 7810 | Bulk HDD, 1 replica + backup |
 
+Bulk storage has one copy on `precision-7810-01`; a workspace on it is offline
+whenever that machine is. Automatic placement never uses the control-plane
+machine. Every template restarts the executables in
+`~/.config/olympus/autostart.d` after a pod restart; see
+[reliability](../RELIABILITY.md).
+
 Persistent home volumes receive daily Longhorn backups to Cloudflare R2 (three
 retained per volume). New workspaces use `coder-fast`, `coder-resilient`, or
 `coder-bulk`: the same placement and replica counts as the application storage

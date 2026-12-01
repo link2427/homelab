@@ -6,8 +6,10 @@ on:
         description: Rebuild only the catalog publisher, preserving the tested workspace digest
         type: boolean
         default: false
+  # Weekly. Each new workspace image is a multi-gigabyte unpack on every node,
+  # and harness releases already update inside each workspace between builds.
   schedule:
-    - cron: '17 8 * * *'
+    - cron: '17 8 * * 0'
   push:
     branches: [main]
     paths:
@@ -46,9 +48,7 @@ jobs:
           publisher_only=os.environ['PUBLISHER_ONLY']=='true'
           if publisher_only and not pinned:
               raise SystemExit('Publisher-only release requires a verified workspace digest')
-          # Preserve the initial canary image through scheduled runs until promotion.
-          hold_canary=os.environ['GITHUB_EVENT_NAME']=='schedule' and not data['promote_runtime'] and pinned
-          build_runtime=not (publisher_only or hold_canary)
+          build_runtime=not publisher_only
           with open(os.environ['GITHUB_OUTPUT'],'a') as output:
               output.write('build_runtime='+str(build_runtime).lower()+'\n')
           if not build_runtime:

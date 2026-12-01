@@ -33,11 +33,25 @@ its deletion was verified against zero actual data and no pod references. The
 real clone, original home, replica counts, and storage reservation policy were
 preserved. The second clone replica could then rebuild normally.
 
-Keep Coder's `publisher/images.json` promotion gate false. This also holds
-scheduled workspace image rebuilding during the initial rollout. Harness
-release checks and repository catalog refreshes continue independently. Do not
-clear the storage blocker solely because an idle 24-hour canary remains healthy.
 Avoid further large unpack benchmarks while the underlying issue is unresolved.
+
+### December 1, 2026
+
+The Coder promotion gate that this incident introduced is removed. It did not
+protect the disk and it froze every Agent and Forge fix for twelve weeks; see
+[Coder reliability](../../../apps/olympus/coder/RELIABILITY.md). Mitigations
+that replace it:
+
+- `engine-replica-timeout` is 30 s instead of 8 s (`failover-settings.yaml`),
+  so a stall of a few seconds no longer fails a replica and forces a rebuild
+  on the same disk.
+- The workspace image is rebuilt weekly instead of daily.
+- Harness release checks run hourly instead of every 15 minutes, and a release
+  that fails validation is no longer reinstalled on every run.
+
+Observed the same day: the 04:00 UTC workspace backup and one `du` over a
+56 GiB home each failed every Atlas replica within minutes at the old 8 s
+timeout. The disk itself is unchanged and still the limit.
 
 ## Rejected trials and restored configuration
 

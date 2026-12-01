@@ -43,11 +43,20 @@ resource "coder_script" "initialize" {
   icon               = "/icon/code.svg"
   run_on_start       = true
   start_blocks_login = false
-  timeout            = 60
+  timeout            = 300
   script             = <<-EOT
-    set -eu
+    set -u
     ${local.private_credentials}
-    /usr/bin/python3 /opt/olympus/runtime/olympus-runtime.py init
+    # A slow disk can delay the first attempt. The recovery script retries every
+    # minute, so a late start must not mark the whole workspace as failed.
+    for attempt in 1 2 3; do
+      if /usr/bin/python3 /opt/olympus/runtime/olympus-runtime.py init; then
+        exit 0
+      fi
+      sleep 10
+    done
+    echo "Services did not start yet; the recovery script keeps trying every minute." >&2
+    exit 0
   EOT
 }
 
@@ -63,9 +72,11 @@ resource "coder_script" "context" {
     if [ ! -e "$HOME/.config/zellij/config.kdl" ]; then
       printf '%s\n' 'default_mode "locked"' 'show_startup_tips false' 'show_release_notes false' > "$HOME/.config/zellij/config.kdl"
     fi
-    OLYMPUS_WORKSPACE_SKILL_BASE_URL=file:///opt/olympus/skill bash /opt/olympus/skill/scripts/install-olympus-workspace
-    /usr/bin/python3 /opt/olympus/runtime/configure.py
-    /usr/bin/python3 /opt/olympus/runtime/configure-canvas.py
+    # Each step is independent. A slow OpenHands start must not fail the workspace.
+    OLYMPUS_WORKSPACE_SKILL_BASE_URL=file:///opt/olympus/skill bash /opt/olympus/skill/scripts/install-olympus-workspace       || echo "Workspace skill was not refreshed; the previous copy stays in place." >&2
+    /usr/bin/python3 /opt/olympus/runtime/configure.py       || echo "Reasonix and Prime settings were not refreshed." >&2
+    /usr/bin/python3 /opt/olympus/runtime/configure-canvas.py       || echo "OpenHands was not ready; its Grok profile is added on the next start." >&2
+    exit 0
   EOT
 }
 
@@ -75,9 +86,13 @@ resource "coder_script" "update" {
   icon               = "/icon/terminal.svg"
   run_on_start       = true
   start_blocks_login = false
-  cron               = "0 */15 * * * *"
+  # Hourly is enough for release checks; every run writes to the home volume.
+  cron               = "0 23 * * * *"
   timeout            = 3600
-  script             = "/opt/olympus/bin/olympus-agent-update"
+  script             = <<-EOT
+    /opt/olympus/bin/olympus-agent-update       || echo "Some release checks failed; every working version is retained. Open Diagnostics for details." >&2
+    exit 0
+  EOT
 }
 
 resource "coder_script" "recover" {
@@ -87,20 +102,21 @@ resource "coder_script" "recover" {
   cron               = "0 * * * * *"
   timeout            = 60
   script             = <<-EOT
-    set -eu
+    set -u
     ${local.private_credentials}
     mkdir -p "$HOME/.local/state/olympus"
     exec 9> "$HOME/.local/state/olympus/recover.lock"
     flock -n 9 || exit 0
     if ! /opt/olympus/bin/olympus-services pid >/dev/null 2>&1; then
-      /usr/bin/python3 /opt/olympus/runtime/olympus-runtime.py init
+      /usr/bin/python3 /opt/olympus/runtime/olympus-runtime.py init || exit 0
     fi
     for service in editor exports reasonix deepseek openhands; do
-      state="$(/opt/olympus/bin/olympus-services status "$service" || true)"
+      state="$(/opt/olympus/bin/olympus-services status "$service" 2>/dev/null || true)"
       case "$state" in
-        *" FATAL "*|*" EXITED "*) /opt/olympus/bin/olympus-services start "$service" ;;
+        *" FATAL "*|*" EXITED "*|*" BACKOFF "*) /opt/olympus/bin/olympus-services start "$service" || true ;;
       esac
     done
+    exit 0
   EOT
 }
 

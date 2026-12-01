@@ -39,8 +39,9 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(first, publisher.bundle(SOURCE / 'template'))
         with tarfile.open(fileobj=io.BytesIO(first)) as archive:
             self.assertIn('runtime/main.tf', archive.getnames())
+            self.assertIn('runtime/autostart.sh', archive.getnames())
             self.assertTrue(archive.getmember('runtime').isdir())
-            self.assertTrue(all(item.name.endswith(('.tf', '.tftpl')) for item in archive.getmembers() if item.isfile()))
+            self.assertTrue(all(item.name.endswith(('.tf', '.tftpl', '.sh')) for item in archive.getmembers() if item.isfile()))
 
     def test_fingerprint_changes_only_for_meaningful_input(self):
         self.assertEqual(publisher.fingerprint(b'code', {'b': 2, 'a': 1}), publisher.fingerprint(b'code', {'a': 1, 'b': 2}))
@@ -106,13 +107,52 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(body['template_version_id'], 'candidate')
         self.assertTrue(body['disable_everyone_group_access'])
 
-    def test_missing_production_template_cannot_bypass_canary_gate(self):
+    def test_missing_template_cannot_be_validated_without_activation(self):
         class Client:
             def api(self, path, method='GET', body=None, content_type=None):
-                if method != 'GET': raise AssertionError('Gate must refuse before any writes')
+                if method != 'GET': raise AssertionError('Must refuse before any writes')
                 raise urllib.error.HTTPError(path,404,'not found',None,None)
-        with self.assertRaisesRegex(RuntimeError, 'canary promotion'):
+        with self.assertRaisesRegex(RuntimeError, 'does not exist'):
             publisher.publish(Client(), 'olympus-agent', [], {'workspace':'image'}, 'link2427', activate=False)
+
+    def twin_client(self, variables, calls):
+        class Client:
+            def api(self, path, method='GET', body=None, content_type=None):
+                calls.append((path, method, body))
+                if path.endswith('/variables'):
+                    return variables
+                if path == '/files': return {'hash': 'file'}
+                if method == 'POST': return {'id': 'candidate', 'job': {'status': 'pending'}}
+                if method == 'PATCH': return None
+                if path.startswith('/organizations/'):
+                    return {'id': 'twin', 'active_version_id': 'old'}
+                if '/templates/' in path:
+                    raise urllib.error.HTTPError(path, 404, 'not found', None, None)
+                return {'id': 'candidate', 'job': {'status': 'succeeded'}}
+        return Client()
+
+    def test_twin_keeps_its_recovered_home_volume(self):
+        calls = []
+        client = self.twin_client([{'name': 'recovery_home_pvc', 'value': 'recovered-home'},
+                                   {'name': 'image', 'value': 'old-image'}], calls)
+        publisher.publish(client, 'olympus-agent', [], {'workspace': 'new-image'}, 'link2427',
+                          target_name='olympus-agent-canary', preserve=True)
+        body = next(body for path, method, body in calls if method == 'POST' and path.endswith('/templateversions'))
+        sent = {item['name']: item['value'] for item in body['user_variable_values']}
+        self.assertEqual(sent['recovery_home_pvc'], 'recovered-home')
+        self.assertEqual(sent['image'], 'new-image', 'Managed values must still follow the repository')
+
+    def test_twin_is_not_published_when_its_settings_cannot_be_read(self):
+        calls = []
+        client = self.twin_client([], calls)
+        with self.assertRaisesRegex(RuntimeError, 'could not be read'):
+            publisher.publish(client, 'olympus-agent', [], {'workspace': 'new-image'}, 'link2427',
+                              target_name='olympus-agent-canary', preserve=True)
+        self.assertTrue(all(method == 'GET' for _, method, _ in calls))
+
+    def test_production_agent_never_mounts_a_recovery_volume(self):
+        values = publisher.variables('olympus-agent', [], {'workspace': 'image'}, 'link2427')
+        self.assertEqual(values['recovery_home_pvc'], '')
 
     def test_canary_gate_preserves_active_production_version(self):
         calls = []
