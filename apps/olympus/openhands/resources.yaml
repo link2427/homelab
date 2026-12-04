@@ -60,7 +60,7 @@ spec:
                       - optiplex-hermes
       containers:
         - name: openhands
-          image: ghcr.io/link2427/olympus-openhands:pending
+          image: ghcr.io/link2427/olympus-openhands@sha256:660f3600cd8692211e78399c2f5bf29ceba1428471616074c78d458dcf6406b6
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
