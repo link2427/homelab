@@ -10,6 +10,7 @@ resources:
   - identity-blueprint.yaml
   - cosmotrak-blueprint.yaml
   - partdb-blueprint.yaml
+  - openhands-blueprint.yaml
   - database.yaml
   - cloudflared.yaml
 configMapGenerator:

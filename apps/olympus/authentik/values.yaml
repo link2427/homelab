@@ -21,6 +21,7 @@ blueprints:
     - olympus-identity-blueprint
     - cosmotrak-notifications-blueprint
     - partdb-blueprint
+    - openhands-blueprint
 
 server:
   replicas: 1

@@ -1,0 +1,5 @@
+# Python packages the backend is known to work with.
+# OpenTelemetry 1.46.0 breaks FastAPI 0.165's telemetry: every request returns 500
+# (get_logger() TypeError). Remove this hold once a newer backend release works with it.
+opentelemetry-api<1.46
+opentelemetry-sdk<1.46
