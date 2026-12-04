@@ -36,14 +36,18 @@ spec:
           command: [/bin/sh, -ec]
           args:
             - |
+              # fetch REPO PATH REVISION SHA256: saves PATH's file name into /models.
               fetch() {
-                [ -f "$2" ] && return 0
-                curl -fL --retry 5 --retry-all-errors -C - -o "$2.part" "https://huggingface.co/$1/resolve/$3/$2"
-                echo "$4  $2.part" | sha256sum -c -
-                mv "$2.part" "$2"
+                f=$(basename "$2")
+                [ -f "$f" ] && return 0
+                curl -fL --retry 5 --retry-all-errors -C - -o "$f.part" "https://huggingface.co/$1/resolve/$3/$2"
+                echo "$4  $f.part" | sha256sum -c -
+                mv "$f.part" "$f"
               }
               fetch ornith-ai/Ornith-1.5-9B-GGUF Ornith-1.5-9B-Q6_K.gguf abdd624b12ebf020b767fff532ff44fe552b28c3 b6f76e74f86245b3caee014b797c10dca931c4dfdaabfb134eab655f81e4154a
               fetch bartowski/HemmingwayAI_Hemmingway-1.5-GGUF HemmingwayAI_Hemmingway-1.5-Q4_K_L.gguf 4d91b1bc050200ccfc562c0830a78536d2dbd77b fd8eba1a55854e2a4a645d73badebdd6c7aeba22f8ccb92fc53e2817a22fda73
+              fetch unsloth/Qwen4-35B-A3B-GGUF UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf 85a51187d937d87d799be9a10fa30732ee31432c 513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c
+              fetch unsloth/Qwen4-35B-A3B-GGUF UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf 85a51187d937d87d799be9a10fa30732ee31432c 419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -61,7 +65,7 @@ spec:
               mountPath: /models
       containers:
         - name: llama-server
-          image: ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:f25bfa096802cdf35ceb7d124816387a1e3ed5cbfc869eb242246cd29ab29352
+          image: ghcr.io/ggml-org/llama.cpp:server-cuda-v1.1.1@sha256:e401af28fa80f68225d6190cec7e7d4c2743bb14cbfa0ec201a36abf12a4a620
           args:
             - --host
             - 0.0.0.0
@@ -85,10 +89,11 @@ spec:
           resources:
             requests:
               cpu: '2'
-              memory: 4Gi
+              memory: 16Gi
             limits:
               cpu: '16'
-              memory: 24Gi
+              # Qwen4's 11.5 GB n-gram table is memory-mapped in system RAM.
+              memory: 48Gi
               nvidia.com/gpu: '1'
           startupProbe:
             httpGet:
