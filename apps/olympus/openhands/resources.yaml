@@ -1,0 +1,122 @@
+# Home of the OpenHands Agent Canvas: conversations, profiles, agent sign-ins
+# and the agents' working folders. Kept on Flux removal; backed up to R2 daily.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: openhands-home
+  namespace: openhands
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    app.kubernetes.io/name: openhands
+    recurring-job.longhorn.io/source: enabled
+    recurring-job.longhorn.io/olympus-app-backup: enabled
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: longhorn-resilient
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openhands
+  namespace: openhands
+  labels:
+    app.kubernetes.io/name: openhands
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: openhands
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: openhands
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        nodeAffinity:
+          # The control plane does not power itself back on after an outage.
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values:
+                      - optiplex-hermes
+      containers:
+        - name: openhands
+          image: ghcr.io/link2427/olympus-openhands:pending
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            # uv needs writable cache locks in /opt/openhands/uv-cache, even offline.
+            readOnlyRootFilesystem: false
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 4
+          volumeMounts:
+            - name: home
+              mountPath: /home/coder
+      volumes:
+        - name: home
+          persistentVolumeClaim:
+            claimName: openhands-home
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openhands
+  namespace: openhands
+  labels:
+    app.kubernetes.io/name: openhands
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: openhands
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

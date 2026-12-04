@@ -1,0 +1,43 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openhands
+  namespace: openhands
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Only Authentik's proxy, which requires the owner's sign-in, reaches Canvas.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: authentik}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: authentik
+              app.kubernetes.io/component: server
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # The in-cluster model service used by the Hemmingway and Ornith profiles.
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: llm}
+      ports:
+        - {protocol: TCP, port: 8080}
+    # Model providers, package registries and Git hosts. No LAN, cluster or tailnet.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 80}
+        - {protocol: TCP, port: 22}
