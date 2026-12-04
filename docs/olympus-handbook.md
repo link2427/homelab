@@ -212,6 +212,7 @@ Tailscale Kubernetes Operator.
 | NetBox | `http://olympus-netbox` | infrastructure source of truth, IPAM, racks, and cabling |
 | Coder | `https://coder.jacob-neel.dev` | public development workspaces; Google SSO |
 | Authentik | `https://auth.jacob-neel.dev` | public identity provider and SSO portal |
+| OpenHands | `https://openhands.jacob-neel.dev` | Agent Canvas; Authentik proxy, owner only ([details](../apps/olympus/openhands/README.md)) |
 | Longhorn | `http://olympus-longhorn` | volume and backup administration |
 | Grafana | `http://olympus-grafana` | dashboards and GPU visibility |
 | Prometheus | `http://olympus-prometheus` | metrics and target health |
@@ -378,8 +379,9 @@ reserves a quarter of its memory limit. Bulk storage is one copy on
 `precision-7810-01` and is offline whenever that machine is.
 
 Every template restarts the executables in `~/.config/olympus/autostart.d`
-when the workspace starts and within a minute after one exits. The `openhands`
-workspace uses this for OpenHands Agent Canvas. Agent tool releases are checked
+when the workspace starts and within a minute after one exits. OpenHands Agent
+Canvas no longer runs in a workspace: since December 4, 2026 it is its own
+deployment ([OpenHands](../apps/olympus/openhands/README.md)). Agent tool releases are checked
 hourly; a release that fails validation is deleted and held instead of being
 reinstalled on every run. See
 [Coder reliability](../apps/olympus/coder/RELIABILITY.md).
