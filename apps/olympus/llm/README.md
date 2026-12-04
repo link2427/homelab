@@ -1,6 +1,6 @@
 # LLM
 
-llama.cpp router on Atlas's Tesla P40, reachable only from the `coder` namespace at `http://llm.llm.svc.cluster.local/v1`. There is no API key; the NetworkPolicy is the access boundary. Do not expose this Service publicly.
+llama.cpp router on Atlas's Tesla P40, reachable only from the `coder` and `openhands` namespaces at `http://llm.llm.svc.cluster.local/v1`. There is no API key; the NetworkPolicy is the access boundary. Do not expose this Service publicly.
 
 ## Models
 
