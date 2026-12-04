@@ -59,8 +59,9 @@ To give such a service its own button and address, set the workspace's **Web
 preview card name** (for example `OpenHands`) and point **Primary web preview**
 at its port. The card then opens
 `https://<name>--<workspace>--<owner>.jacob-neel.dev`, still owner-only behind
-the Coder login. The `openhands` workspace uses this for Agent Canvas on port
-3000; `https://openhands.jacob-neel.dev` redirects there.
+the Coder login. OpenHands Agent Canvas used to run this way; it is now its own
+deployment at `https://openhands.jacob-neel.dev`
+([OpenHands](../openhands/README.md)).
 
 ## Placement and resources
 

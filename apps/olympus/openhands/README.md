@@ -55,7 +55,13 @@ Provider API keys and sign-ins live only on this volume. They are not in Git,
 the image or any Kubernetes Secret.
 
 The configuration was copied from the former `openhands` Coder workspace on
-December 4, 2026, preserving paths under `/home/coder`.
+December 4, 2026, preserving paths under `/home/coder`: 57,889 files, every
+checksum matching. Only Codex's temporary folder was left out. That workspace's
+Canvas autostart was moved to `~/.config/olympus/autostart.disabled/` so two
+copies never share the same sign-ins; its data is untouched as a fallback.
+
+The image has no Chromium, so Canvas's optional browser tool is unavailable
+("Error preloading chromium" at startup). Everything else works without it.
 
 ## Operations
 
