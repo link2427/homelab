@@ -5,6 +5,7 @@ resources:
   - namespace.yaml
   - storage.yaml
   - resources.yaml
+  - ik.yaml
   - network-policy.yaml
 configMapGenerator:
   - name: llm-presets
