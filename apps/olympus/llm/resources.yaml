@@ -4,7 +4,8 @@ metadata:
   name: llm
 spec:
   # ponytail: the P40 holds one large model at a time; the router swaps on request.
-  replicas: 1
+  # Trial: llm-ik has the P40 while ik_llama.cpp is benchmarked.
+  replicas: 0
   strategy:
     type: Recreate
   revisionHistoryLimit: 3

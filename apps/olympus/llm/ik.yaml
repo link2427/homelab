@@ -6,7 +6,7 @@ kind: Deployment
 metadata:
   name: llm-ik
 spec:
-  replicas: 0
+  replicas: 1
   strategy:
     type: Recreate
   revisionHistoryLimit: 3
