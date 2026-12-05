@@ -43,6 +43,10 @@ Measured on 2026-12-04 (llama.cpp v1.1.1, warm, one request at a time):
 | 2k | 1,080 | 41 |
 | 16k | 700–920 | 33–34 |
 | 64k | 485–495 | 21 |
+| 128k | 304 (average over the prompt) | 12.6 |
+| 250k | 179 (average; 23 minutes) | 6.8 |
+
+Decode slows with depth because attention still reads the whole cache; a 250k-token prompt completed in one request.
 
 Settings compared: q8_0 K+V at ubatch 512 (prefill about half, decode 11.5 at
 64k), q4_0 K+V at ubatch 2048 (prefill within 5%, decode 17.6–18 at 64k), q8_0 K+V
