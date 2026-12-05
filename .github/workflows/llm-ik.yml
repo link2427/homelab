@@ -40,8 +40,9 @@ jobs:
       - name: Smoke test
         run: |
           test "$(docker run --rm --entrypoint id "$IMAGE" -u)" = 10001
-          docker run --rm "$IMAGE" --version 2>&1 | tee version.txt
-          grep -q 'built with' version.txt
+          # The driver library comes from the node's NVIDIA runtime; everything else must resolve.
+          docker run --rm --entrypoint sh "$IMAGE" -c 'ldd /usr/local/bin/llama-server' | tee ldd.txt
+          test "$(grep 'not found' ldd.txt | awk '{print $1}')" = libcuda.so.1
       - name: Publish and pin the image
         if: github.event_name != 'pull_request'
         run: |
