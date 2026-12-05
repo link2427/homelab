@@ -34,7 +34,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: llama-server
-          image: ghcr.io/link2427/olympus-llama-ik:pending
+          image: ghcr.io/link2427/olympus-llama-ik@sha256:080b12299585f52dc5790ac3c237b761be2350c9e7b2176798feb61a6a314dff
           # Benchmark mode: the server is started by hand with the settings under test.
           command: [sleep, infinity]
           env:
