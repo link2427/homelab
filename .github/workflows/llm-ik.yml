@@ -1,0 +1,63 @@
+name: Build ik_llama.cpp server
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [apps/olympus/llm/ik-image/**, .github/workflows/llm-ik.yml]
+  push:
+    branches: [main]
+    paths: [apps/olympus/llm/ik-image/**, .github/workflows/llm-ik.yml]
+permissions:
+  contents: read
+concurrency:
+  group: llm-ik-image-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: write
+      packages: write
+    env:
+      IMAGE: ghcr.io/link2427/olympus-llama-ik:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: apps/olympus/llm/ik-image
+          load: true
+          tags: ${{ env.IMAGE }}
+          labels: org.opencontainers.image.source=https://github.com/link2427/homelab
+          cache-from: type=gha,scope=llm-ik
+          cache-to: type=gha,scope=llm-ik,mode=max
+      - name: Smoke test
+        run: |
+          test "$(docker run --rm --entrypoint id "$IMAGE" -u)" = 10001
+          # The driver library comes from the node's NVIDIA runtime; everything else must resolve.
+          docker run --rm --entrypoint sh "$IMAGE" -c 'ldd /usr/local/bin/llama-server' | tee ldd.txt
+          test "$(grep 'not found' ldd.txt | awk '{print $1}')" = libcuda.so.1
+      - name: Publish and pin the image
+        if: github.event_name != 'pull_request'
+        run: |
+          docker push "$IMAGE"
+          image=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE")
+          echo "$image"
+          sed -i -E "s#image: ghcr.io/link2427/olympus-llama-ik[@:][^[:space:]]+#image: ${image}#" apps/olympus/llm/ik.yaml
+          grep -q "image: ${image}" apps/olympus/llm/ik.yaml
+          git config user.name 'Olympus llm deployment'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add apps/olympus/llm/ik.yaml
+          git diff --cached --quiet && exit 0
+          git commit -m 'Deploy built ik_llama.cpp server image'
+          for attempt in 1 2 3; do
+            git pull --rebase origin main
+            if git push origin HEAD:main; then exit 0; fi
+          done
+          exit 1
