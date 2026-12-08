@@ -1,15 +1,20 @@
 # Personal website on Olympus
 
-## Taken down October 6, 2026
+## Back online December 7, 2026
 
-The owner took the site offline for privacy reasons. The web Deployment and
-the PostgreSQL StatefulSet are pinned to `replicas: 0` here, so Flux keeps both
-stopped and a source CI image-pin commit cannot start them. Everything below
-describes the site as it ran before the takedown.
+The owner took the site offline on October 6, 2026 for privacy reasons and asked
+for it to be restored on December 7, 2026. The web Deployment is back at
+`replicas: 1`.
 
-The namespace, Services, Secrets and the retained `postgres-data` volume are
-kept. To restore, set both `replicas` back to 1 and wait for Flux. Do not
-restore without the owner asking.
+The PostgreSQL StatefulSet stays pinned to `replicas: 0`. From source revision
+`11a4e88` the site has no database: the radar, chat, package tool and statistics
+pages were removed, and `/readyz` answers without one. The Service, Secrets and
+the retained `postgres-data` volume are kept until the owner retires them. Notes
+below about PostgreSQL, analytics, admin login and the package tools describe
+the site before that revision.
+
+To take the site offline again, set the web Deployment's `replicas` to 0 and
+wait for Flux.
 
 Public URL: https://jacob-neel.com. Cloudflare zone
 `fe30bfa48a36527b0ac45dfe3dc6e2cf`; shared tunnel `olympus-access`
