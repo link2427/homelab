@@ -31,7 +31,7 @@ spec:
         fsGroup: 1000
       containers:
       - name: site
-        image: ghcr.io/link2427/personal-website@sha256:9794dbdfd62d59912326050409ddb3b53909530f82365844808fd599ade4962e
+        image: ghcr.io/link2427/personal-website@sha256:967d898ec9b3e6d374d012a5c40e101fee5ba15fc9ce485a3d31d2c74756ef58
         ports:
         - name: http
           containerPort: 8080
