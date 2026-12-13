@@ -41,7 +41,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: site
-          image: ghcr.io/even-parity-labs/website@sha256:41be390dd7017b3426bd15aad9f24bbc1b5e563a481108d146c79cd63ee40196
+          image: ghcr.io/even-parity-labs/website@sha256:f2e6cf1522c9f2c0560b7fb79757e112637afa31a9c34466d24a1008896e1c1b
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
