@@ -29,3 +29,10 @@ def represent_string(dumper, value):
     return dumper.represent_scalar("tag:yaml.org,2002:str", value, style="|" if "\n" in value else None)
 ReadableDumper.add_representer(str, represent_string)
 manifest.write_text(yaml.dump(document, Dumper=ReadableDumper, sort_keys=False))
+
+# Pools that replace the default template (runner-colition: larger storage) carry their own
+# copy of the image pins; keep them on the same verified pair.
+runners = Path("infrastructure/olympus/actions/runners.yaml")
+text = re.sub(r"ghcr.io/link2427/olympus-runner@sha256:[a-f0-9]{64}", runner, runners.read_text())
+text = re.sub(r"ghcr.io/link2427/olympus-runner-dind@sha256:[a-f0-9]{64}", dind, text)
+runners.write_text(text)

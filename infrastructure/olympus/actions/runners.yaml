@@ -537,3 +537,111 @@ spec:
   valuesFrom:
   - kind: ConfigMap
     name: runner-defaults
+---
+# Colition's release packages all three image tiers offline (docker pull + save),
+# about 10 GB in Docker, so its pool replaces the default template with larger
+# job and Docker storage. The template is a copy of runner-defaults with only the
+# storage sizes changed: when runner-defaults changes (image digests), update it here too.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: runner-colition
+  namespace: actions-runners
+spec:
+  interval: 10m
+  timeout: 5m
+  chartRef:
+    kind: OCIRepository
+    name: arc-runners
+  dependsOn:
+  - name: arc-controller
+    namespace: arc-system
+  values:
+    githubConfigUrl: https://github.com/link2427/Colition
+    githubConfigSecret: github-link2427
+    runnerScaleSetName: olympus-colition
+    template:
+      spec:
+        automountServiceAccountToken: false
+        nodeSelector:
+          kubernetes.io/hostname: atlas
+        terminationGracePeriodSeconds: 60
+        initContainers:
+        - name: dind
+          image: ghcr.io/link2427/olympus-runner-dind@sha256:b849ca6e1e7533e3ffa60aa04b784c22e607fcca973e0a1c7ad4b672cea37779
+          args:
+          - dockerd
+          - --host=unix:///var/run/docker.sock
+          - --group=123
+          - --storage-driver=overlay2
+          securityContext:
+            privileged: true
+          restartPolicy: Always
+          startupProbe:
+            exec:
+              command:
+              - docker
+              - info
+            periodSeconds: 5
+            failureThreshold: 24
+            timeoutSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: '2'
+              memory: 2Gi
+              ephemeral-storage: 30Gi
+          volumeMounts:
+          - &id001
+            name: work
+            mountPath: /home/runner/_work
+          - &id002
+            name: dind-sock
+            mountPath: /var/run
+          - name: docker-data
+            mountPath: /var/lib/docker
+        containers:
+        - name: runner
+          image: ghcr.io/link2427/olympus-runner@sha256:4e8b332b7527d9b87290cb09e684c43dc07af0d6f0894a2c2951ca59ba1a4d3b
+          command:
+          - /home/runner/run.sh
+          env:
+          - name: DOCKER_HOST
+            value: unix:///var/run/docker.sock
+          - name: RUNNER_WAIT_FOR_DOCKER_IN_SECONDS
+            value: '120'
+          - name: OLYMPUS_BUILDKIT_ENDPOINT
+            value: tcp://buildkit.actions-runners.svc.cluster.local:1234
+          - name: OLYMPUS_BUILDKIT_TLS
+            value: /etc/olympus/buildkit
+          resources:
+            requests:
+              cpu: '1'
+              memory: 1Gi
+            limits:
+              cpu: '8'
+              memory: 6Gi
+              ephemeral-storage: 16Gi
+          volumeMounts:
+          - *id001
+          - *id002
+          - name: buildkit-tls
+            mountPath: /etc/olympus/buildkit
+            readOnly: true
+        volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 16Gi
+        - name: dind-sock
+          emptyDir: {}
+        - name: docker-data
+          emptyDir:
+            sizeLimit: 30Gi
+        - name: buildkit-tls
+          secret:
+            secretName: buildkit-client-tls
+  valuesFrom:
+  - kind: ConfigMap
+    name: runner-defaults

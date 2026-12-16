@@ -37,6 +37,11 @@ Node 22 is also preseeded in the setup-node tool cache. Workflows skip native
 package installation when these dependencies are already present. Setup actions
 can install other SDK versions into disposable job storage. macOS and Windows jobs require compatible runners elsewhere.
 
+Colition's pool (`runner-colition`) replaces the default template only to raise
+storage: 16 GiB job workspace and 30 GiB Docker data, because its release pulls and
+saves all three image tiers offline. It is otherwise a copy of `runner-defaults`;
+`runner/update-image.py` keeps its image pins in step.
+
 ## Persistent cache
 
 BuildKit listens only on a ClusterIP and requires a client certificate. Runner

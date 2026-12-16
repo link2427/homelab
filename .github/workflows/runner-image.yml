@@ -64,7 +64,7 @@ jobs:
           python3 runner/update-image.py "$image" "$dind"
           git config user.name 'Olympus runner deployment'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add infrastructure/olympus/actions/runner-defaults.yaml
+          git add infrastructure/olympus/actions/runner-defaults.yaml infrastructure/olympus/actions/runners.yaml
           git diff --cached --quiet && exit 0
           git commit -m 'Deploy verified Olympus runner image'
           for attempt in 1 2 3; do
