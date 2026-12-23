@@ -1,0 +1,19 @@
+# Replica folders that no volume tracks any more. A node that was offline while
+# its replicas were rebuilt or deleted elsewhere comes back holding stale copies;
+# precision-7810-01 kept 34 of them after its November 2026 outage.
+apiVersion: longhorn.io/v1beta2
+kind: Setting
+metadata:
+  name: orphan-resource-auto-deletion
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+value: replica-data
+---
+# Seven days, so a stale copy can still be rescued by hand after an outage.
+apiVersion: longhorn.io/v1beta2
+kind: Setting
+metadata:
+  name: orphan-resource-auto-deletion-grace-period
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+value: "604800"

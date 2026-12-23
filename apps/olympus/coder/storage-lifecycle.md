@@ -10,14 +10,16 @@ replicas), or `coder-bulk` (one bulk replica). These classes use
   its PV and local replicas. Export needed files or verify a completed backup
   before deletion. There is no automatic final backup on deletion.
 - Backups: daily at 04:00 UTC, three retained per workspace volume in R2.
-  Existing backups remain after local volume deletion. Do not delete Longhorn
+  Backups stay for 30 days after the workspace is deleted, then expire. Do not delete Longhorn
   Backup or BackupVolume resources as part of local disk cleanup.
 - One copy: with `coder-fast-single` and `coder-bulk`, a failed disk loses
   everything since the last nightly backup. Push work to Git.
 - Leftovers: the daily `coder-janitor` job deletes a workspace home that has been
-  Released for seven days. It also logs R2 backups of deleted workspaces older
-  than 30 days; it does not delete them. It matches only `coder-<uuid>-home`
+  Released for seven days, and the R2 backups of a deleted workspace 30 days
+  after the last one. It matches only `coder-<uuid>-home`
   claims in `coder` and `coder-forge`.
+- Stale replicas: Longhorn deletes replica folders that no volume tracks after
+  seven days (`orphan-settings.yaml`).
 - Builder cache: Container Forge uses disposable `emptyDir`; no persistent
   Longhorn builder-cache claim is needed.
 - Existing homes: Terraform `ignore_changes = all` preserves their original
