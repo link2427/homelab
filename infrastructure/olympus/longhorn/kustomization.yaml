@@ -9,6 +9,7 @@ resources:
   - storageclasses.yaml
   - rebuild-settings.yaml
   - failover-settings.yaml
+  - orphan-settings.yaml
   - coder-recurring-jobs.yaml
   - identity-recurring-job.yaml
   - netbox-recurring-jobs.yaml

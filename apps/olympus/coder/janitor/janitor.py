@@ -4,7 +4,7 @@
 Homes created before September 6, 2026 use Retain storage classes, so deleting
 the workspace left a Released volume that kept reserving disk space. Backups of
 deleted workspaces also never expire: Longhorn applies its retention count only
-when a volume's backup job runs. Those are reported here, not deleted.
+when a volume's backup job runs. Both are deleted here after a grace period.
 """
 import datetime as dt
 import json
@@ -90,13 +90,17 @@ def main():
             print(f"{name}: could not release: {error}", file=sys.stderr, flush=True)
 
     live = {v["metadata"]["name"] for v in api(LONGHORN + "volumes")["items"]}
-    total = 0
     for backup in expired_backups(api(LONGHORN + "backupvolumes")["items"], live, now):
+        name = backup["metadata"]["name"]
         size = int(backup["status"].get("dataStored") or 0) / 2**30
-        total += size
-        print(f"{backup['metadata']['name']}: backup of a deleted workspace, {size:.1f} GiB, "
-              f"last {backup['status']['lastBackupAt']}", flush=True)
-    print(f"backups of deleted workspaces: {total:.1f} GiB (reported only)", flush=True)
+        try:
+            # Longhorn removes the data from R2 before it drops the object.
+            api(LONGHORN + "backupvolumes/" + name, "DELETE")
+            print(f"{name}: deleted the backups of a deleted workspace, {size:.1f} GiB, "
+                  f"last {backup['status']['lastBackupAt']}", flush=True)
+        except Exception as error:
+            failures += 1
+            print(f"{name}: could not delete: {error}", file=sys.stderr, flush=True)
     return int(failures > 0)
 
 

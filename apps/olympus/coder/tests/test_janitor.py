@@ -33,11 +33,12 @@ class JanitorTests(unittest.TestCase):
                      volume(claim='coder-reliability-canary-home')):
             self.assertEqual(janitor.abandoned_volumes([kept], NOW), [])
 
-    def test_only_old_backups_of_missing_homes_are_reported(self):
+    def test_only_old_backups_of_missing_homes_expire(self):
         self.assertEqual(len(janitor.expired_backups([backup()], {'live'}, NOW)), 1)
         unlabelled = {'spec': {'volumeName': 'gone'}, 'status': {'lastBackupAt': '2026-01-01T00:00:00Z'}}
         for kept in (backup(name='live'), backup(last='2026-12-10T00:00:00Z'),
-                     backup(claim='data-coder-postgres-0'), unlabelled):
+                     backup(claim='data-coder-postgres-0'), backup(claim='coder-reliability-canary-home'),
+                     unlabelled):
             self.assertEqual(janitor.expired_backups([kept], {'live'}, NOW), [])
 
     def test_every_template_tier_has_a_storage_class_with_delete_policy(self):
