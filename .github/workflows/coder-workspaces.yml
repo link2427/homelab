@@ -19,6 +19,7 @@ on:
       - apps/olympus/coder/container-forge/**
       - apps/olympus/coder/skills/**
       - apps/olympus/coder/publisher/**
+      - apps/olympus/coder/janitor/**
       - '!apps/olympus/coder/publisher/images.json'
       - apps/olympus/coder/tests/**
       - .github/workflows/coder-workspaces.yml

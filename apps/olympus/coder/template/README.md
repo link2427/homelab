@@ -22,7 +22,8 @@ machine. Every template restarts the executables in
 Persistent home volumes receive daily Longhorn backups to Cloudflare R2 (three
 retained per volume). New workspaces use `coder-fast`, `coder-resilient`, or
 `coder-bulk`: the same placement and replica counts as the application storage
-classes, with `Delete` reclaim policy. Stopping or restarting a workspace keeps
+classes. `coder-fast-single` keeps one copy on Atlas or the 5810 and relies on
+the nightly backup. All have `Delete` reclaim policy. Stopping or restarting a workspace keeps
 its PVC. Explicitly deleting the workspace destroys its PVC and local volume;
 export needed files or verify a completed backup before deletion. Existing R2
 backups are retained independently; deletion does not create a final backup.

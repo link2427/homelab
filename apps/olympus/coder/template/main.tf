@@ -268,9 +268,10 @@ locals {
 
   selected_profile = local.profiles[var.profile]
   storage_classes = {
-    fast      = "coder-fast"
-    resilient = "coder-resilient"
-    bulk      = "coder-bulk"
+    fast        = "coder-fast"
+    fast-single = "coder-fast-single"
+    resilient   = "coder-resilient"
+    bulk        = "coder-bulk"
   }
   gpu_nodes = {
     quadro-m4000 = "precision-5810-01"
@@ -333,7 +334,7 @@ data "coder_parameter" "home_disk_size" {
 data "coder_parameter" "storage_tier" {
   name         = "storage_tier"
   display_name = "Storage tier"
-  description  = "Fast uses two SSD replicas; resilient uses three replicas. Bulk has one copy on precision-7810-01 and is offline whenever that machine is."
+  description  = "Fast keeps two SSD copies, or one plus a nightly backup; resilient keeps three. Bulk has one copy on precision-7810-01 and is offline whenever that machine is."
   form_type    = "radio"
   default      = local.selected_profile.storage_tier
   mutable      = false
@@ -344,6 +345,13 @@ data "coder_parameter" "storage_tier" {
     name        = "Fast SSD · 2 replicas"
     value       = "fast"
     description = "Best default for development, package caches, and interactive work."
+    icon        = "/icon/database.svg"
+  }
+
+  option {
+    name        = "Fast SSD · 1 copy + nightly backup"
+    value       = "fast-single"
+    description = "Half the disk space, so larger homes fit. A disk failure loses work since the last backup; push often."
     icon        = "/icon/database.svg"
   }
 
