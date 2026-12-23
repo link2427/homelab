@@ -93,9 +93,10 @@ data "coder_workspace_owner" "me" {}
 locals {
   github_repositories = jsondecode(var.github_repositories_json)
   storage_classes = {
-    fast      = "coder-fast"
-    resilient = "coder-resilient"
-    bulk      = "coder-bulk"
+    fast        = "coder-fast"
+    fast-single = "coder-fast-single"
+    resilient   = "coder-resilient"
+    bulk        = "coder-bulk"
   }
   forge_presets = {
     quick = {
@@ -237,6 +238,12 @@ data "coder_parameter" "storage_tier" {
     name        = "Fast SSD · 2 replicas"
     value       = "fast"
     description = "Recommended default; starts on Atlas even when the bulk-storage node is unavailable."
+    icon        = "/icon/database.svg"
+  }
+  option {
+    name        = "Fast SSD · 1 copy + nightly backup"
+    value       = "fast-single"
+    description = "Half the disk space, so larger homes fit. A disk failure loses work since the last backup; push often."
     icon        = "/icon/database.svg"
   }
   option {

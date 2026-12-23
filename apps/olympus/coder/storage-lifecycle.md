@@ -1,7 +1,8 @@
 # Coder storage lifecycle
 
-New workspace homes use `coder-fast` (two fast replicas), `coder-resilient`
-(three storage replicas), or `coder-bulk` (one bulk replica). These classes use
+New workspace homes use `coder-fast` (two fast replicas), `coder-fast-single`
+(one SSD replica on Atlas or the 5810), `coder-resilient` (three storage
+replicas), or `coder-bulk` (one bulk replica). These classes use
 `Delete`; durable application classes remain `Retain`.
 
 - Stop/restart: the home PVC is independent of `start_count`, so files survive.
@@ -11,6 +12,12 @@ New workspace homes use `coder-fast` (two fast replicas), `coder-resilient`
 - Backups: daily at 04:00 UTC, three retained per workspace volume in R2.
   Existing backups remain after local volume deletion. Do not delete Longhorn
   Backup or BackupVolume resources as part of local disk cleanup.
+- One copy: with `coder-fast-single` and `coder-bulk`, a failed disk loses
+  everything since the last nightly backup. Push work to Git.
+- Leftovers: the daily `coder-janitor` job deletes a workspace home that has been
+  Released for seven days. It also logs R2 backups of deleted workspaces older
+  than 30 days; it does not delete them. It matches only `coder-<uuid>-home`
+  claims in `coder` and `coder-forge`.
 - Builder cache: Container Forge uses disposable `emptyDir`; no persistent
   Longhorn builder-cache claim is needed.
 - Existing homes: Terraform `ignore_changes = all` preserves their original

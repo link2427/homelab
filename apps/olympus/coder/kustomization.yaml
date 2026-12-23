@@ -9,9 +9,13 @@ resources:
   - database.yaml
   - publisher-credentials.secret.yaml
   - publisher.yaml
+  - janitor.yaml
 configMapGenerator:
   - name: coder-values
     files:
       - values.yaml=values.yaml
+  - name: coder-janitor
+    files:
+      - janitor/janitor.py
 generatorOptions:
   disableNameSuffixHash: true

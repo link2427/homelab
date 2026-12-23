@@ -40,7 +40,8 @@ Always inspect the current repository before relying on this summary.
 
 All three application Longhorn classes expand volumes and use `Retain`. Coder
 has separate `coder-fast`, `coder-resilient`, and `coder-bulk` classes with the
-same placement and replica counts but `Delete` policy: explicitly deleting a
+same placement and replica counts but `Delete` policy, plus `coder-fast-single`
+(one SSD copy with a nightly backup): explicitly deleting a
 workspace releases its local disk; stopping keeps the PVC. Do not use the Coder
 classes for application databases. Existing workspace PVCs retain their original
 policy. Capacity and replica placement still need live verification before

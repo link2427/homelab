@@ -100,7 +100,8 @@ Olympus deliberately has two storage planes.
 
 Application Longhorn classes use `Retain`, allow expansion, and reserve space for
 Talos and image/container storage. Since September 6, Coder has separate
-`coder-fast`, `coder-resilient`, and `coder-bulk` classes with `Delete` reclaim
+`coder-fast`, `coder-fast-single` (one SSD copy plus the nightly backup),
+`coder-resilient`, and `coder-bulk` classes with `Delete` reclaim
 policy, so explicit workspace deletion removes local storage. Stops and restarts
 preserve the PVC; completed R2 backups are independent. Existing workspace PVCs
 keep their original policy. See the
